@@ -40,8 +40,8 @@ if [ -z "$config" ]; then
 fi
 
 # provides rich and PyYAML modules, while preserving access to sbatch
-module load python/3.12-25.3.0
+module load python
 
 python3 "$PROJECT_ROOT"/scripts/schedule_conversion.py -c "$config"
 
-module unload python/3.12-25.3.0
+module unload python
