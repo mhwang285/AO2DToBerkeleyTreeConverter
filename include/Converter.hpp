@@ -78,6 +78,7 @@ class Converter {
 
   void clearBuffers();
 
+  bool getTreeName(const std::vector<TString>& inputFiles, TString& name);
   bool isValidDFName(const TString &name);
   static bool lessByIndex(const TString &a, const TString &b);
   int validateInputFiles(const std::vector<TString> &inputFiles,

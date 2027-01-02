@@ -63,3 +63,61 @@ $cmd rootls -t "$tree_file:$tree_name" | tail -n +2 | while read -r line; do
 done
 
 echo "Branch names for TTree '$tree_name' written to: $tstruct"
+
+is_mc={{IS_MC}}
+if [[ -z "$is_mc" ]]; then exit 0; fi
+xsec_file="$output/xsec.root"
+scale_file="$output/scale_factor.txt"
+
+echo "Merging cross-section files..."
+$cmd hadd -f -j 10 "$xsec_file" $output/../AO2D/hy_*/*/AnalysisResults.root
+echo "Cross-section files merged. Calculating scaling factor..."
+
+rm -f "$scale_file"
+
+$cmd root -l -b <<EOF
+  printf("Opening file $xsec_file\n");
+  TFile* file = TFile::Open("$xsec_file");
+  if (!file || file->IsZombie()) {
+    printf("Cannot open $xsec_file\n");
+    gSystem->Exit(1);
+  }
+  TH1* hNorm = dynamic_cast<TH1*>(file->Get("berkeley-tree-producer/hNormalization"));
+  if (!hNorm) {
+    printf("Could not find berkeley-tree-producer/hNormalization in $xsec_file\n");
+    gSystem->Exit(1);
+  }
+
+  const double sumW = hNorm->GetBinContent(2);
+  const double sumAccXsect = hNorm->GetBinContent(3);
+  const double sumAcc = hNorm->GetBinContent(4);
+  if (sumW <= 0. || sumAcc <= 0.) {
+    printf("Empty normalisation (sum of weights %g, sum of accepted %g)\n", sumW, sumAcc);
+    gSystem->Exit(1);
+  }
+
+  const double sigma = sumAccXsect / sumAcc;
+  const double scale = sigma / sumW;
+
+  std::ofstream out("$scale_file");
+  out << Form("%.10g", scale) << std::endl;
+  out.close();
+
+  printf("Merged cross-section file: $xsec_file\n");
+  printf("MC collisions  : %.0f\n", hNorm->GetBinContent(1));
+  printf("sum of weights : %.6g\n", sumW);
+  printf("sigma_gen      : %.6g\n", sigma);
+  printf("scale factor c : %.10g\n", scale);
+  printf("scale factor file: $scale_file");
+  gSystem->Exit(0);
+EOF
+retcode=$?
+
+if [ $retcode -ne 0 ]; then echo "Scale calculation failed!"; exit $retcode; fi
+
+if [[ ! -s "$scale_file" ]]; then
+  echo "$scale_file was not written" >&2
+  exit 1
+fi
+
+exit 0

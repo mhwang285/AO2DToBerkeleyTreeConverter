@@ -213,17 +213,17 @@ class HyperDownloader:
             sys.exit(1)
 
         data_trees = ['O2jbc', 'O2jcollision', 'O2jtrack']
-        mc_tree = 'O2berkeleytree'
+        mc_trees = ['O2berkeleytree', 'O2berkeleytreejj', 'O2berkeleytreegj']
         if all(tree in found_trees for tree in data_trees):
             log.info("Detected origin: data")
             return False
-        elif len(found_trees) == 1 and mc_tree in found_trees:
+        elif len(found_trees) == 1 and found_trees[0] in mc_trees:
             log.info("Detected origin: MC")
             return True
         else:
             log.critical(f"  Found the following TTrees in AO2D: {found_trees}")
             log.critical(f"  Required TTrees for data: {data_trees}")
-            log.critical(f"  Required TTree for MC (cannot have any other TTrees): {mc_tree}")
+            log.critical(f"  Required TTrees for MC (must be one of these, and cannot have any other TTrees): {mc_trees}")
             log.critical( "Data/MC origin autodetection failed.")
             sys.exit(1)
 
@@ -257,24 +257,25 @@ class HyperDownloader:
             log.info("Found cached AO2D paths.")
             aod_paths = self.get_paths_from_file(f"{self.output}/aod_paths.txt")
             log.info(f"Found {len(aod_paths)} AO2Ds.")
+            if self.is_mc:
+                xsec_paths = self.get_grid_paths(f"{self.output}/xsec_paths.txt")
+                self.check_pairing(aod_paths, xsec_paths)
+                log.info(f"Found {len(xsec_paths)} cross-section files.")
+                aod_paths += xsec_paths
         else:
             log.info("Did not find cached AO2D paths.")
             log.info(f"Searching {len(self.hyperdirs)} Hyperloop directories for files named {self.filename}...")
-            aod_paths = self.get_aod_paths()
+            aod_paths = self.get_grid_paths(self.filename, f"{self.output}/aod_paths.txt")
             log.info(f"Found {len(aod_paths)} AO2Ds.")
+            if self.is_mc:
+                # also download the AnalysisResults.root file for cross-section info
+                log.info(f"Searching {len(self.hyperdirs)} Hyperloop directories for cross-section files...")
+                xsec_paths = self.get_grid_paths("AnalysisResults.root", f"{self.output}/xsec_paths.txt")
+                self.check_pairing(aod_paths, xsec_paths)
+                log.info(f"Found {len(xsec_paths)} cross-section files.")
+                aod_paths += xsec_paths
 
-        if len(aod_paths) != len(set(aod_paths)):
-            log.critical("Found duplicate AO2D paths?")
-            seen = set()
-
-            for aod_path in aod_paths:
-                if aod_path in seen:
-                    log.critical(f"Duplicate: {aod_path}")
-                else:
-                    seen.add(aod_path)
-            sys.exit(1)
-
-        log.info(f"No duplicate paths found. Found {len(aod_paths)} files to download.")
+        log.info(f"{len(aod_paths)} files to download.")
 
         # Set up GRID and local paths
         pairs = []
@@ -392,18 +393,18 @@ class HyperDownloader:
         with open(filename, 'w') as f:
             f.write(all_paths)
 
-    def get_aod_paths(self):
+    def get_grid_paths(self, filename, path):
         aod_paths = []
         with Progress() as progress:
             search_task = progress.add_task("[green]Searching for files...", total=len(self.hyperdirs), refresh_per_second=1)
             for hydir in self.hyperdirs:
                 try:
                     # Use strip() to remove spurious newline at end of alien_find output
-                    hydir_paths = subprocess.run(f'alien_find {hydir} {self.filename}',
+                    hydir_paths = subprocess.run(f'alien_find {hydir} {filename}',
                                                 shell = True, encoding = 'utf-8',
                                                 capture_output=True, check=True).stdout.strip().split('\n')
                 except subprocess.CalledProcessError as e:
-                    log.error(f"Failed to find {self.filename} in {hydir}: {e}")
+                    log.error(f"Failed to find {filename} in {hydir}: {e}")
 
                 if not hydir_paths[0]:
                     # if no AO2Ds in the directory, then hydir_paths will be ['']
@@ -415,11 +416,30 @@ class HyperDownloader:
                     aod_paths += hydir_paths
                 progress.update(search_task, advance=1)
 
+        log.info(f"Search complete. Found {len(aod_paths)} files named {filename}. Checking for duplicates...")
         aod_paths.sort()
-        self.write_paths_to_file(f"{self.output}/aod_paths.txt", aod_paths)
-        log.info(f"Search complete. Found {len(aod_paths)} files.")
 
+        if len(aod_paths) != len(set(aod_paths)):
+            log.critical("Found duplicate paths?")
+            seen = set()
+
+            for aod_path in aod_paths:
+                if aod_path in seen:
+                    log.critical(f"Duplicate: {aod_path}")
+                else:
+                    seen.add(aod_path)
+            sys.exit(1)
+
+        self.write_paths_to_file(path, aod_paths)
+        log.info(f"No duplicates found, file paths cached to: {path}")
         return aod_paths
+
+    def check_pairing(self, aod_paths, xsec_paths):
+        aod_path_pairs = [path.replace("AO2D.root", "AnalysisResults.root") for path in aod_paths]
+        if set(aod_path_pairs) != set(xsec_paths):
+            log.critical("AO2Ds and cross-section files do not have a valid pairing!")
+            sys.exit(1)
+        log.info("AO2Ds and cross-section file pairings confirmed.")
 
     def create_filelist(self):
         """Save filelist of all files with a matching filename."""

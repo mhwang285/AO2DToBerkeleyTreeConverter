@@ -361,7 +361,11 @@ void Converter::processFileData(TFile *file) {
 int Converter::processFiles(std::vector<TString> filelist) {
   if (isMC) {
     std::vector<TString> treePaths;
-    int numBadFiles = validateInputFiles(filelist, "O2berkeleytree", treePaths);
+    TString treeName;
+    if (!getTreeName(filelist, treeName)) {
+      return 1;
+    }
+    int numBadFiles = validateInputFiles(filelist, treeName, treePaths);
     if (numBadFiles != 0) return numBadFiles;
     return processFilesMC(treePaths, filelist.size(), false);
   }
@@ -392,6 +396,57 @@ void Converter::processFilesData(std::vector<TString> filelist) {
     outputhists->Write();
   }
   outFile->Close();
+}
+
+bool Converter::getTreeName(const std::vector<TString>& inputFiles, TString& name)
+{
+  logInfo("Inspecting files for TTree name");
+
+  name = "";
+
+  // TDirectory::TContext context;
+  const TString& fileName = inputFiles.front();
+  logInfo("Inspecting file: ", fileName.Data());
+  std::unique_ptr<TFile> file(TFile::Open(fileName, "READ"));
+  if (!file || file->IsZombie()) {
+    logError("Could not open file!");
+    return false;
+  }
+
+  // Find TDirectory
+  TDirectory* dir = nullptr;
+  for (TObject* obj : *file->GetListOfKeys()) {
+    auto* key = static_cast<TKey*>(obj);
+    TClass* cl = TClass::GetClass(key->GetClassName());
+    if (cl && cl->InheritsFrom(TDirectory::Class())) {
+      dir = file->GetDirectory(key->GetName());
+      if (dir) break;
+    }
+  }
+
+  if (!dir) {
+    logError("Could not find TDirectory for any DF in the file!");
+    return false;
+  }
+
+  // Find unique tree names
+  std::set<TString> names;
+  for (TObject* obj : *dir->GetListOfKeys()) {
+    auto* key = static_cast<TKey*>(obj);
+    TClass* cl = TClass::GetClass(key->GetClassName());
+    if (cl && cl->InheritsFrom(TTree::Class())) {
+      names.insert(key->GetName());
+    }
+  }
+
+  if (names.size() != 1) {
+    logError("Found ", names.size(), " TTree(s) in file instead of 1");
+    return false;
+  }
+  
+  name = *names.begin();
+  logInfo("Found TTree ", name.Data());
+  return true;
 }
 
 // check directory name

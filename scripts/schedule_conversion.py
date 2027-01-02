@@ -339,6 +339,10 @@ class Converter:
         contents = contents.replace("{{TREE_NAME}}", self.tree_name)
         contents = contents.replace("{{ROOT_PACK}}", self.root_spec)
         contents = contents.replace("{{NOTIFY_OPTS}}", notify_opts)
+        if self.is_mc:
+            contents = contents.replace("{{IS_MC}}", "true")
+        else:
+            contents = contents.replace("{{IS_MC}}", "")
 
         with open(f"{self.output}/treelist.sh", 'w') as f:
             f.write(contents)
